@@ -14,6 +14,16 @@
 
 > 项目包含基本功能测试、停车静态追踪、先直行后追踪的动态模式，以及移动靶追踪演示。
 
+## 整车外观
+
+<p align="center">
+  <img src="assets/outlook/outlook1.jpg" width="420" alt="三轮全向底盘视觉追踪小车整车外观图一">
+  &nbsp;&nbsp;
+  <img src="assets/outlook/outlook2.jpg" width="420" alt="三轮全向底盘视觉追踪小车整车外观图二">
+</p>
+
+<p align="center"><em>Raspberry Pi、三轮全向底盘、CSI 摄像头与单轴俯仰云台组成的整车</em></p>
+
 ## 功能概览
 
 | 模式 | 工作方式 | 适用场景 |
