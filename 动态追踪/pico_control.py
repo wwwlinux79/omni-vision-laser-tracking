@@ -11,6 +11,7 @@ class Robot:
 
         self.Pin = Pin
         self.motors = []
+        self.motion_timer = None
         try:
             for pair in MOTOR_PINS:
                 for gpio in pair:
@@ -20,7 +21,24 @@ class Robot:
             self.close()
             raise
 
+    def set_motion(self, wheels):
+        """Set continuous signed wheel PWM; a later command replaces it."""
+        if len(wheels) != len(MOTOR_PINS) or any(abs(duty) > 65535 for duty in wheels):
+            raise ValueError("Expected three signed PWM duties")
+        from machine import Timer
+        if self.motion_timer is None:
+            self.motion_timer = Timer(-1)
+        self.motion_timer.init(period=700, mode=Timer.ONE_SHOT, callback=lambda timer: self.stop())
+        for wheel, duty in enumerate(wheels):
+            # Clear only the opposite channel; keep same-direction PWM continuous.
+            self.motors[2 * wheel + (duty >= 0)].duty_u16(0)
+            if duty:
+                channel = 2 * wheel + (duty < 0)
+                self.motors[channel].duty_u16(abs(duty))
+
     def stop(self):
+        if self.motion_timer is not None:
+            self.motion_timer.deinit()
         for pwm in self.motors:
             pwm.duty_u16(0)
 

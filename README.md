@@ -1,195 +1,253 @@
-# 基于三轮全向底盘与单轴云台的移动视觉激光追踪系统
+# 三轮全向底盘视觉激光追踪系统
 
-树莓派通过 CSI 摄像头识别 ArUco 标记，使用三轮全向底盘调整水平方向，使用单轴云台调整俯仰。相机和激光模块安装在同一个云台托架上。项目包含基本功能测试、静态追踪和动态追踪三部分。
+<p align="center">
+  <strong>基于 Raspberry Pi + RP2040 + CSI 摄像头 + ArUco 的视觉追踪小车</strong>
+</p>
 
-## 整机外观
+<p align="center">
+  <a href="#功能概览">功能概览</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#演示视频">演示视频</a> ·
+  <a href="#项目结构">项目结构</a> ·
+  <a href="#参数与校准">参数与校准</a>
+</p>
 
-| 外观照片 1 | 外观照片 2 |
-| --- | --- |
-| <img src="assets/outlook/outlook1.jpg" width="280" alt="小车整机外观照片 1"> | <img src="assets/outlook/outlook2.jpg" width="280" alt="小车整机外观照片 2"> |
+> 项目包含基本功能测试、停车静态追踪、先直行后追踪的动态模式，以及移动靶追踪演示。
 
-### 目录结构与项目素材
+## 功能概览
+
+| 模式 | 工作方式 | 适用场景 |
+| --- | --- | --- |
+| **基本功能** | 单独测试三轮全向底盘、俯仰舵机、摄像头和激光模块 | 接线、方向和硬件调试 |
+| **静态追踪** | 底盘停车，通过水平旋转和俯仰云台将 ArUco 标记保持在画面目标位置 | 固定目标、精确瞄准 |
+| **动态追踪** | 先直行 3 秒，随后停车并切换到静态视觉追踪 | 接近目标后自动瞄准 |
+| **移动靶追踪** | 摄像头持续识别移动中的 ArUco 标记，并实时调整方向 | 移动目标演示 |
+
+核心流程：
 
 ```text
-.
-├── 基本功能/
-│   ├── control.py          # 底盘、舵机、相机和激光测试入口
-│   ├── pico_control.py     # RP2040 电机控制
-│   ├── vision_tracking.py  # ArUco 标记与红色光点检测
-│   └── laser_control.py    # 激光 GPIO 开关与脉冲测试
-├── 静态追踪/
-│   ├── control.py          # 静态追踪入口及基础控制
-│   ├── laser_aiming.py     # 原地旋转与俯仰追踪
-│   ├── start_laser_aim.sh  # 静态追踪启动脚本
-│   ├── check_system.sh    # 环境检查脚本
-│   ├── tune_laser_aim.py   # 参数查看与调参工具
-│   ├── pico_control.py
-│   ├── vision_tracking.py
-│   └── laser_control.py
-├── 动态追踪/
-│   ├── control.py          # 前进、停车、调用静态追踪
-│   ├── start_laser_aim.sh  # 动态追踪启动脚本
-│   ├── laser_aiming.py     # 动态目录内的独立实验逻辑
-│   ├── check_system.sh
-│   ├── tune_laser_aim.py
-│   ├── pico_control.py
-│   ├── vision_tracking.py
-│   ├── laser_control.py
-│   └── README.md
-├── assets/
-│   ├── outlook/           # 整机外观照片
-│   ├── hardware/          # 整机接线图与物料清单
-│   ├── demo/
-│   │   ├── 基本功能/
-│   │   ├── 静态追踪/
-│   │   ├── 动态追踪/
-│   │   └── 移动靶追踪/
-│   └── .step/               # 3D 打印用 STEP 模型
-├── QUICKREF.txt
-└── README.md
+CSI 摄像头采集画面
+        ↓
+OpenCV ArUco 识别 DICT_4X4_50 标记
+        ↓
+计算标记中心与画面目标点的误差
+        ├── 水平误差 → 三轮全向底盘自转
+        └── 垂直误差 → 单轴俯仰舵机
+        ↓
+激光模块由 Raspberry Pi GPIO 控制
 ```
 
-### 整机接线与物料
+## 演示视频
 
-| 整机接线图 | 物料清单（BOM） |
-| :---: | :---: |
-| <a href="assets/hardware/wiring-diagram.png"><img src="assets/hardware/wiring-diagram.png" width="456" alt="三轮视觉追踪小车整机接线图"></a> | <a href="assets/hardware/bill-of-materials.png"><img src="assets/hardware/bill-of-materials.png" width="307" alt="三轮视觉追踪小车物料与成本清单"></a> |
-
-点击图片可查看原图。接线图是 2026-11-10 的方案稿，图中舵机信号标为 RP2040 GP6，当前代码使用树莓派 BCM GPIO18 控制舵机。
-
-### 测试演示
-
-| 测试 | 视频 |
-| --- | --- |
-| 基本功能 · 三轮全向底盘 | [底盘动作](assets/demo/基本功能/基本功能地盘demo.mp4) |
-
-
-https://github.com/user-attachments/assets/abbbf7f7-6f05-4946-891a-6ab7c8202d0a
-
-
-| 基本功能 · 云台俯仰 | [舵机动作](assets/demo/基本功能/舵机demo.mp4) |
-
-
-https://github.com/user-attachments/assets/7ebd1027-8d97-4df4-b162-00668e8b355d
-
-
-| 静态追踪 | [演示 1](assets/demo/静态追踪/静态追踪demo1.mp4) 
-
-
-
-https://github.com/user-attachments/assets/1809ff09-75e1-4837-b139-31c8b2ba0fdd
-
-
-
-| 静态追踪 | [演示 2](assets/demo/静态追踪/静态追踪demo2.mp4) 
-
-
-https://github.com/user-attachments/assets/90f4d010-e45c-4115-bc85-f4e2fdd4a302
-
-
-| 静态追踪 | [演示 3](assets/demo/静态追踪/静态追踪demo3.mp4) 
-
-
-https://github.com/user-attachments/assets/63c9fab9-1d86-43b0-a3f2-0d0a78e774a6
-
-
-| 静态追踪 | [演示 4](assets/demo/静态追踪/静态追踪demo4.mp4) |
-
-
-https://github.com/user-attachments/assets/3b8ca806-716f-4813-a8bd-5efea278ab44
-
-
-
-| 动态追踪 | [动态追踪演示](assets/demo/动态追踪/动态追踪demo.mp4) |
-
-
-https://github.com/user-attachments/assets/f0ef84b7-16b2-4379-b0c3-66b04ca58038
-
-
-| 移动靶追踪 | [移动靶追踪演示](assets/demo/移动靶追踪/移动靶追踪demo.mp4) |
-
-
-https://github.com/user-attachments/assets/5b4f3f4e-d226-42ef-916a-2fb54673a0da
-
-
-
-### 3D 打印模型
-
-`assets/stl/` 中保存的是 STEP 源模型。切片软件需要 STL 时，可用 CAD 软件打开 STEP 文件并导出 STL。
-
-| 零件 | 模型 |
-| --- | --- |
-| S1 车壳 | [S1_车壳.step](assets/.step/S1_车壳.step) |
-| S2 中层板 | [S2_中层板.step](assets/.step/S2_中层板.step) |
-| S3 顶盖（带舵机舱） | [S3_顶盖_带舵机舱.step](assets/.step/S3_顶盖_带舵机舱.step) |
-| S4 相机与激光托架 | [S4_相机激光托架.step](assets/.step/S4_相机激光托架.step) |
-
-## 三个部分的任务
-
-| 部分 | 任务 |
-| --- | --- |
-| **基本功能** | 验证底盘的前进、后退、左右横移和双向旋转，测试云台俯仰、相机识别以及激光脉冲。也可用 `track` 联动测试底盘转向和云台俯仰。 |
-| **静态追踪** | 从当前位置追踪靶面上的 ArUco 标记。底盘原地旋转以修正水平偏差，云台俯仰以修正垂直偏差。两轴以画面中心为对准基准，程序另外报告检测到的激光光点位置。激光在追踪期间常亮。 |
-| **动态追踪** | 启动脚本运行 `forward-locate`，先复用基本功能让底盘向前行驶 1.5 秒，前进动作结束后再调用静态追踪脚本定位和对准标记。 |
-
-三个目录各自包含相同的底盘、视觉和激光驱动模块。树莓派使用 Picamera2 采集 640 × 480 图像，用 OpenCV 检测 `DICT_4X4_50` 字典中的标记。底盘控制程序通过 USB 串口将 `pico_control.py` 送入 RP2040 的 MicroPython REPL 执行。
-
-## 环境准备与启动
-
-在 Raspberry Pi 4 上运行。接好 OV5647 CSI 摄像头、刷有 MicroPython 的 Pico/RP2040 控制板、俯仰舵机（BCM GPIO18）和激光模块（BCM GPIO17）。视觉测试使用 `DICT_4X4_50` 的 ArUco 标记，默认 ID 为 0。
-
-在 Raspberry Pi OS 上安装 Python 依赖，并确保系统已经安装 `pigpiod`。以下命令都从项目根目录执行。
-
-```bash
-sudo apt install python3-venv python3-opencv python3-numpy python3-picamera2 \
-  python3-gpiozero python3-lgpio python3-pigpio python3-serial micropython-mpremote
-
-# 已有可用的 .venv 时，跳过创建步骤。
-python3 -m venv --system-site-packages .venv
-source .venv/bin/activate
-
-pgrep -x pigpiod || sudo pigpiod
-```
-
-### 基本功能
-
-```bash
-# 读取相机画面，在终端输出检测结果
-python 基本功能/control.py observe --marker-id 0
-
-# 依次测试前进、后退、左移、右移和双向旋转，每个动作 1 秒
-python 基本功能/control.py motion-test --port /dev/ttyACM0 --seconds 1
-
-# 单独测试云台俯仰
-python 基本功能/control.py tilt --start-pitch-us 1300 --pitch-us 1000
-
-# 底盘停车后，测试单次激光脉冲与光点检测
-python 基本功能/control.py laser-test --port /dev/ttyACM0 --marker-id 0
-
-# 联动测试底盘转向与云台俯仰
-python 基本功能/control.py track --port /dev/ttyACM0 --marker-id 0
-```
-
-查看全部测试参数可运行 `python 基本功能/control.py --help`。如果 Pico 枚举为其他串口，将示例中的 `/dev/ttyACM0` 换成实际设备路径。
-
-### 静态追踪
-
-```bash
-bash 静态追踪/start_laser_aim.sh --marker-id 0
-```
-
-脚本自动选择第一个 `/dev/ttyACM*` 设备。脚本默认起始俯仰为 1050 µs，底盘旋转速度参数为 0.6。可使用 `--pitch-us` 与 `--speed` 修改这两个值。需要明确指定串口时，直接运行 Python 入口。
-
-```bash
-python 静态追踪/control.py laser-aim --port /dev/ttyACM0 --marker-id 0 --pitch-us 1050
-```
+以下视频均已更新为当前版本的演示素材。
 
 ### 动态追踪
 
+| 演示 1 | 演示 2 |
+| --- | --- |
+| [▶ 动态追踪 1](assets/demo/动态追踪/动态追踪1.mp4) | [▶ 动态追踪 2](assets/demo/动态追踪/动态追踪2.mp4) |
+
+动态模式行为：小车先以设定速度直行 3 秒，随后停车、开启激光并进入静态视觉追踪；目标短暂离开视野时会进行低幅度左右扫描，完成一轮左右搜索仍未发现目标时会逐步抬头扩大搜索范围。
+
+### 静态追踪
+
+| 演示 1 | 演示 2 | 演示 3 | 演示 4 |
+| --- | --- | --- | --- |
+| [▶ 静态追踪 1](assets/demo/静态追踪/静态追踪1.mp4) | [▶ 静态追踪 2](assets/demo/静态追踪/静态追踪2.mp4) | [▶ 静态追踪 3](assets/demo/静态追踪/静态追踪3.mp4) | [▶ 静态追踪 4](assets/demo/静态追踪/静态追踪4.mp4) |
+
+### 移动靶追踪
+
+[▶ 播放移动靶追踪视频](assets/demo/移动靶追踪/移动靶追踪.mp4)
+
+### 基本功能
+
+- [▶ 三轮全向底盘演示](assets/demo/基本功能/基本功能地盘demo.mp4)
+- [▶ 舵机演示](assets/demo/基本功能/舵机demo.mp4)
+
+> GitHub 网页端可以直接点击以上链接播放或下载 MP4 文件。
+
+## 硬件组成
+
+- Raspberry Pi：运行 Python、Picamera2、OpenCV 和控制逻辑
+- RP2040 / Raspberry Pi Pico：输出三路电机 PWM，执行底盘动作
+- 三轮全向底盘：通过 120° 轮组混控实现前进、横移和自转
+- CSI 摄像头：当前测试分辨率为 `640×480`
+- 单轴舵机云台：同时安装摄像头和激光模块
+- 激光模块：由 Raspberry Pi GPIO 控制
+- ArUco 标记：使用 `DICT_4X4_50`，默认追踪 ID 为 `0`
+
+接线图和物料图：
+
+| 接线图 | 物料图 |
+| --- | --- |
+| ![接线图](assets/hardware/wiring-diagram.png) | ![物料图](assets/hardware/bill-of-materials.png) |
+
+## 环境准备
+
+建议在 Raspberry Pi 上使用 Python 虚拟环境：
+
 ```bash
-bash 动态追踪/start_laser_aim.sh --marker-id 0
+cd /home/pi4/project
+python3 -m venv .venv
+source .venv/bin/activate
+pip install opencv-contrib-python numpy picamera2 pyserial mpremote pigpio
+sudo systemctl enable --now pigpiod
 ```
 
-建议连接一块 Pico 供前进和追踪阶段自动选择。`--speed` 和 `--min-duty` 分别调整前进阶段的占空比上限和起转补偿，默认分别为 0.8 和 0.55。使用此启动脚本时应省略 `--port`，因为它会将该参数传给静态追踪脚本，而后者固定使用串口自动选择。
+运行前确认：
 
-持续追踪和相机观察可按 `Ctrl+C` 结束。
+1. CSI 摄像头已连接并可被 `libcamera` 识别。
+2. RP2040 已通过 USB 连接，通常设备为 `/dev/ttyACM0`。
+3. `pigpiod` 服务正在运行。
+4. 激光模块已固定并确认不会照射人眼或反光表面。
+5. ArUco 标记尺寸足够大、清晰，并且 `--marker-id` 与实际标记编号一致。
+
+## 快速开始
+
+### 1. 基本功能与底盘测试
+
+进入基本功能目录：
+
+```bash
+cd /home/pi4/project/基本功能
+```
+
+常用示例：
+
+```bash
+# 查看帮助
+python control.py --help
+
+# 前进测试
+python control.py forward --port /dev/ttyACM0 --seconds 1
+
+# 底盘动作序列测试
+python control.py motion-test --port /dev/ttyACM0
+
+# 手动测试俯仰舵机
+python control.py tilt --pitch-us 1000
+
+# 观察摄像头和 ArUco 识别结果
+python control.py observe --marker-id 0
+```
+
+### 2. 静态追踪
+
+```bash
+cd /home/pi4/project
+bash 静态追踪/start_laser_aim.sh --marker-id 0 --pitch-us 1050
+```
+
+需要明确指定串口时：
+
+```bash
+python 静态追踪/control.py laser-aim \
+  --port /dev/ttyACM0 \
+  --marker-id 0 \
+  --pitch-us 1050 \
+  --speed 0.6
+```
+
+静态追踪会停车识别目标；检测到目标后，底盘负责水平旋转，舵机负责俯仰调整。按 `Ctrl+C` 安全退出。
+
+### 3. 动态追踪
+
+```bash
+cd /home/pi4/project/动态追踪
+./start_laser_aim.sh --marker-id 0
+```
+
+当前动态模式流程：
+
+1. 相机开启，激光关闭。
+2. 小车直行 3 秒。
+3. 底盘停车，开启激光。
+4. 直接进入静态追踪逻辑。
+5. 连续丢失目标后进行快速、低幅度的左右扫描。
+6. 完成一轮左右扫描仍找不到目标时，俯仰云台向上调整一小步，再继续扫描。
+7. 重新检测到目标后立即停止搜索，恢复水平和俯仰闭环追踪。
+
+可调启动参数：
+
+```bash
+./start_laser_aim.sh \
+  --marker-id 0 \
+  --speed 0.80 \
+  --min-duty 0.65 \
+  --pitch-us 1050
+```
+
+## 参数与校准
+
+### 视觉参数
+
+| 参数 | 默认值 | 说明 |
+| --- | ---: | --- |
+| `--marker-id` | `0` | `DICT_4X4_50` 标记编号，范围 `0–49` |
+| `--pitch-us` | `1050`（动态脚本） | 启动时的俯仰舵机脉宽 |
+| 摄像头画面 | `640×480` | 当前视觉处理分辨率 |
+
+### 动态模式参数
+
+参数位于 `动态追踪/laser_aiming.py`：
+
+| 参数 | 当前值 | 作用 |
+| --- | ---: | --- |
+| `FORWARD_DURATION` | `3.0` | 初始直行时长，单位秒 |
+| `FORWARD_SPEED` | `0.80` | 直行速度上限 |
+| `FORWARD_MIN_DUTY` | `0.65` | 电机克服静止死区的起转补偿 |
+| `FORWARD_WHEEL_SCALE` | `(0.9, 0.87, 1.0)` | 三路电机直行比例校准 |
+| `SEARCH_AFTER_LOST_FRAMES` | `3` | 连续丢失多少帧后开始搜索 |
+| `SEARCH_PULSES_PER_SWEEP` | `8` | 每个方向的搜索脉冲数量 |
+| `SEARCH_PULSE_MS` | `55` | 单个搜索脉冲时长 |
+| `SEARCH_PITCH_STEP` | `20` | 完整左右扫描后抬头的脉宽步长 |
+
+`FORWARD_WHEEL_SCALE = (a, b, c)` 按电机通道 1、2、3 的顺序设置输出比例，只用于初始直行阶段。例如 `(1.0, 1.1, 1.0)` 表示第二路电机相对增强，实际值应通过地面直行测试逐步校准。
+
+### 安全停止
+
+所有持续运行模式都支持：
+
+```text
+Ctrl+C
+```
+
+程序退出时会停止底盘、关闭激光，并释放摄像头、舵机和串口资源。首次测试应抬高车轮或预留足够空间，确认电机方向和急停流程后再落地运行。
+
+## 项目结构
+
+```text
+.
+├── README.md
+├── QUICKREF.txt
+├── 基本功能/
+│   ├── control.py          # 基本动作、底盘、舵机、摄像头和激光入口
+│   ├── pico_control.py     # RP2040 三轮电机控制
+│   ├── vision_tracking.py  # ArUco 与摄像头读取
+│   └── laser_control.py    # 激光 GPIO 控制
+├── 静态追踪/
+│   ├── control.py
+│   ├── laser_aiming.py     # 静态水平/俯仰追踪算法
+│   ├── vision_tracking.py
+│   └── start_laser_aim.sh
+├── 动态追踪/
+│   ├── control.py
+│   ├── laser_aiming.py     # 直行、停车、静态追踪与丢失搜索
+│   ├── vision_tracking.py
+│   └── start_laser_aim.sh
+└── assets/
+    ├── demo/               # 基本、静态、动态和移动靶视频
+    ├── hardware/           # 接线图、物料图
+    └── outlook/            # 整机照片
+```
+
+## 目录
+
+- [静态追踪说明](静态追踪/README.md)
+- [动态追踪入口](动态追踪/start_laser_aim.sh)
+- [基本功能入口](基本功能/)
+- [演示视频](#演示视频)
+
+## 许可证
+
+本项目用于个人机器人、视觉控制和嵌入式实验。使用激光模块时请遵守当地法规和安全规范，严禁对准人眼、车辆、航空器或其他可能造成伤害的目标。

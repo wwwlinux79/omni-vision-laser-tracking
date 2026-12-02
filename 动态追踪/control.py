@@ -56,8 +56,9 @@ MOTION_TEST_PAUSE_SECONDS = 0.5
 FORWARD_LOCATE_SECONDS = 1.5
 
 
-def wheel_duties(right, forward, clockwise, speed=1, min_duty=0):
-    """Mix body-relative axes for tangential omni wheels spaced 120 degrees apart."""
+def wheel_duties(right, forward, clockwise, speed=1, min_duty=0,
+                 wheel_scale=(1.0, 1.0, 1.0)):
+    """Mix body-relative axes and apply per-wheel calibration."""
     duties = []
     for angle, polarity in zip(WHEEL_ANGLES_DEG, MOTOR_POLARITY):
         theta = radians(angle)
@@ -71,7 +72,7 @@ def wheel_duties(right, forward, clockwise, speed=1, min_duty=0):
             pwm.append(0)
             continue
         magnitude = min_duty + (speed - min_duty) * abs(fraction)
-        pwm.append(round(copysign(65535 * magnitude, fraction)))
+        pwm.append(round(copysign(65535 * magnitude * wheel_scale[len(pwm)], fraction)))
     return tuple(pwm)
 
 
@@ -161,8 +162,18 @@ def motion_power(axes, args):
     return speed, min_duty
 
 
-def step(board, axes, milliseconds, speed=1):
-    board.exec(motor_command(axes, milliseconds, speed))
+def step(board, axes, milliseconds, speed=1, min_duty=0):
+    board.exec(motor_command(axes, milliseconds, speed, min_duty))
+
+
+def set_motion(board, axes, speed=1, min_duty=0, wheel_scale=(1.0, 1.0, 1.0)):
+    """Set continuous wheel PWM without a blocking timed step."""
+    wheels = wheel_duties(*axes, speed=speed, min_duty=min_duty, wheel_scale=wheel_scale)
+    board.exec(f"_basic_robot.set_motion({wheels!r})")
+
+
+def stop_motion(board):
+    board.exec("_basic_robot.stop()")
 
 
 def sweep_pitch(set_pitch, start_us, target_us, seconds=PITCH_MOVE_SECONDS):
@@ -365,12 +376,18 @@ def main():
         parser.error("--vx、--vy 和 --yaw 必须在 -1 到 1 之间")
     move = MOVES["forward"] if args.mode == "forward-locate" else drive_axes(args)
     speed_limit, min_duty = motion_power(move, args)
-    if not 0 <= speed_limit <= 1:
-        parser.error("--speed 必须在 0 到 1 之间")
-    if args.min_duty is not None and not 0 <= args.min_duty <= speed_limit:
-        parser.error(f"--min-duty 必须在 0 和 {speed_limit:g} 之间")
-    if args.mode not in ("motion-test", "forward-locate"):
-        args.speed, args.min_duty = speed_limit, min_duty
+    speed_limit, min_duty = motion_power(move, args)
+    if args.mode == "laser-aim":
+        # 动态追踪使用持续运动，起转补偿高于普通手动平移。
+        args.speed = 0.80
+        args.min_duty = 0.65
+    else:
+        if not 0 <= speed_limit <= 1:
+            parser.error("--speed 必须在 0 到 1 之间")
+        if args.min_duty is not None and not 0 <= args.min_duty <= speed_limit:
+            parser.error(f"--min-duty 必须在 0 和 {speed_limit:g} 之间")
+        if args.mode not in ("motion-test", "forward-locate"):
+            args.speed, args.min_duty = speed_limit, min_duty
     if not 0.001 <= args.seconds <= MAX_STEP_MS / 1000:
         parser.error(f"--seconds 必须在 0.001 到 {MAX_STEP_MS / 1000} 之间")
     if args.pitch_us is not None and args.mode == "motion-test":

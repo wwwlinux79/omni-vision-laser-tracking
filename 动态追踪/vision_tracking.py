@@ -15,17 +15,15 @@ class Detector:
         self.aruco = cv2.aruco.ArucoDetector(dictionary)
         self.marker_id = marker_id
 
-    def positions(self, yuv, reference=None):
+    def marker_position(self, yuv):
+        """Return the selected ArUco marker center, matching static tracking."""
         corners, ids, _ = self.aruco.detectMarkers(yuv[:HEIGHT, :WIDTH])
-        marker = None
         if ids is not None:
             for marker_id, points in zip(ids.ravel(), corners):
                 if marker_id == self.marker_id:
-                    marker = tuple(float(value) for value in points.reshape(4, 2).mean(axis=0))
-                    break
-        bgr = cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420)
-        baseline = None if reference is None else cv2.cvtColor(reference, cv2.COLOR_YUV2BGR_I420)
-        return marker, find_red_spot(bgr, baseline)
+                    return tuple(float(value) for value in points.reshape(4, 2).mean(axis=0))
+        return None
+
 
 
 def find_red_spot(bgr, baseline=None):

@@ -1,185 +1,122 @@
-"""激光动态追踪系统 - 先前进再追踪（分开进行）"""
+"""先直行，再切换为静态视觉瞄准。"""
 
 from time import sleep, monotonic
 
-# 控制参数
-YAW_THRESHOLD = 20       # 水平误差阈值（像素），超过此值才旋转底盘
-PITCH_THRESHOLD = 8      # 垂直误差阈值（像素），超过此值才调整俯仰
-FORWARD_SPEED = 0.8      # 前进速度
-FORWARD_DURATION = 1.5   # 每次前进持续时间（秒）：0.5→1.5
-YAW_DURATION_MS = 120    # 底盘旋转持续时间（毫秒）
-PITCH_GAIN = 0.12        # 俯仰调整增益
-MAX_PITCH_STEP = 8       # 单次俯仰最大调整量（微秒）
-FRAME_DELAY = 0.20       # 帧间延迟（秒）
-
-# 从 control.py 导入的常量（扩展云台范围）
-PITCH_MIN_US = 700       # 允许云台抬得更高（原1000）
+FORWARD_DURATION = 3.0
+FORWARD_SPEED = 0.80
+FORWARD_MIN_DUTY = 0.65
+FORWARD_RIGHT_BIAS = 0.0
+# 直行向右偏时，降低右侧对应轮的输出；先用小幅校准。
+FORWARD_WHEEL_SCALE = (0.9, 0.87, 1.0)
+PITCH_MIN_US = 700
 PITCH_MAX_US = 1500
-PITCH_CENTER_US = 1300
-PITCH_UP_SIGN = -1
-
-
-def aim_step(board, set_pitch, marker, spot, center, pitch, speed):
-    """
-    执行一步瞄准调整（原地旋转 + 俯仰，和静态追踪一样）
-
-    Args:
-        board: Pico控制板连接
-        set_pitch: 俯仰舵机控制函数
-        marker: 标记中心位置 (x, y)
-        spot: 激光光点位置 (x, y)
-        center: 图像中心 (x, y)
-        pitch: 当前俯仰脉宽
-        speed: 底盘旋转速度
-
-    Returns:
-        新的俯仰脉宽值
-    """
-    # 需要标记位置
-    if marker is None:
-        return pitch
-
-    # 目标：让标记移动到画面中心
-    target_x = center[0]
-    target_y = center[1]
-
-    # 计算标记相对于画面中心的误差
-    error_x = marker[0] - target_x  # 水平误差
-    error_y = marker[1] - target_y  # 垂直误差
-
-    # 调试输出
-    print(f"[追踪] 中心=({target_x:.1f},{target_y:.1f}) 标记=({marker[0]:.1f},{marker[1]:.1f}) 误差=({error_x:.1f},{error_y:.1f})", flush=True)
-
-    # 水平调整：原地旋转底盘（和静态追踪一样）
-    yaw = 0
-    if board is not None and abs(error_x) > YAW_THRESHOLD:
-        yaw = (speed * 0.80) if error_x > 0 else -(speed * 0.80)  # 提高到0.80，确保有足够扭矩
-        duration_ms = max(115, min(YAW_DURATION_MS + round(abs(error_x) * 0.13), 145))
-        from control import step
-        step(board, (0, 0, yaw), duration_ms)  # 只旋转，不前进
-        print(f"[水平] 误差={error_x:.1f}px, yaw={yaw:.2f}, 持续{duration_ms}ms", flush=True)
-
-    # 垂直调整：调整俯仰舵机
-    new_pitch = pitch
-    if abs(error_y) > PITCH_THRESHOLD:
-        delta = max(-MAX_PITCH_STEP, min(MAX_PITCH_STEP,
-                    round(-PITCH_UP_SIGN * error_y * PITCH_GAIN)))
-        new_pitch = max(PITCH_MIN_US, min(PITCH_MAX_US, pitch + delta))
-        print(f"[俯仰] 误差={error_y:.1f}px, delta={delta}, 新脉宽={new_pitch}", flush=True)
-
-    if new_pitch != pitch:
-        set_pitch(new_pitch)
-        print(f"[执行] 俯仰调整: {pitch} → {new_pitch}", flush=True)
-
-    return new_pitch
+PITCH_CENTER_US = 1050
+PITCH_STOP_US = None
+SEARCH_AFTER_LOST_FRAMES = 3
+SEARCH_PULSES_PER_SWEEP = 8
+SEARCH_PULSE_MS = 55
+SEARCH_PITCH_STEP = 20
+SEARCH_PITCH_MIN_US = 700
+SEARCH_YAW = 1
+FRAME_DELAY = 0.20
 
 
 def run_laser_aiming(args, board, set_pitch):
-    """
-    激光常亮瞄准主循环
-
-    Args:
-        args: 命令行参数
-        board: Pico控制板连接
-        set_pitch: 俯仰舵机控制函数
-    """
+    """相机持续开启：先直行两秒，停车后立即开启激光并静态追踪。"""
     from vision_tracking import HEIGHT, WIDTH, Detector, capture_frame, open_camera
     from laser_control import laser_switch
+    import importlib.util
+    from pathlib import Path
+    static_path = Path(__file__).resolve().parents[1] / "静态追踪" / "laser_aiming.py"
+    spec = importlib.util.spec_from_file_location("static_laser_aiming", static_path)
+    static_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(static_module)
+    static_aim_step = static_module.aim_step
 
     detector = Detector(args.marker_id)
     center = (WIDTH / 2, HEIGHT / 2)
     pitch = args.pitch_us if args.pitch_us is not None else PITCH_CENTER_US
+    speed = getattr(args, "speed", FORWARD_SPEED)
+    min_duty = getattr(args, "min_duty", FORWARD_MIN_DUTY)
 
-    print(f"激光动态追踪系统启动（底盘持续前进 + 视觉追踪），起始俯仰={pitch} µs", flush=True)
-    print(f"识别标记ID={args.marker_id}，前进速度={FORWARD_SPEED} 水平阈值={YAW_THRESHOLD}px 垂直阈值={PITCH_THRESHOLD}px", flush=True)
-    print(f"⚠️  底盘将持续前进，请确保前方有足够空间！", flush=True)
+    print(f"动态追踪启动：先直行 {FORWARD_DURATION:g} 秒，随后切换静态追踪，起始俯仰={pitch} µs", flush=True)
+    set_pitch(pitch)
 
     with open_camera() as camera:
-        # 预热摄像头
         capture_frame(camera)
-
-        # 云台移动到起始位置
-        set_pitch(pitch)
-        sleep(0.5)
-
-        print("3秒后开始瞄准...", flush=True)
+        print("3秒后开始直行（相机保持开启，激光关闭）...", flush=True)
         sleep(3)
 
-        # 底盘前进测试
-        print("底盘前进测试（speed=0.8）...", flush=True)
-        if board is not None:
-            from control import step
-            # 前进1秒
-            for i in range(5):
-                step(board, (0, 0.8, 0), 200)
-                sleep(0.2)
-        print("开始追踪...", flush=True)
+        from control import set_motion, stop_motion
+        straight_axes = (FORWARD_RIGHT_BIAS, 1.0, 0.0)
+        set_motion(board, straight_axes, speed=speed, min_duty=min_duty,
+                   wheel_scale=FORWARD_WHEEL_SCALE)
+        started = monotonic()
+        while monotonic() - started < FORWARD_DURATION:
+            # 用固定的小幅右分量抵消底盘左偏；直行阶段不做视觉转向。
+            set_motion(board, straight_axes, speed=speed, min_duty=min_duty,
+                   wheel_scale=FORWARD_WHEEL_SCALE)
+            capture_frame(camera)
+            sleep(0.20)
+        stop_motion(board)
+        print("直行结束，底盘已停车，立即切换静态追踪", flush=True)
 
-        # 先捕获参考帧（激光关闭状态的背景）
-        print("捕获背景参考帧（激光关闭）...", flush=True)
-        reference = capture_frame(camera)
-
+        # 激光只在底盘停车后打开，避免直行阶段干扰视觉。
         with laser_switch() as trigger:
-            # 激光常亮
             trigger.on()
-            print("激光已开启（常亮模式）", flush=True)
-            sleep(0.3)  # 等待激光稳定
-
-            consecutive_detections = 0
-            last_report_time = monotonic()
-            last_spot = None  # 记录上一次的光点位置
-            last_marker = None  # 记录上一次的标记位置
-            marker_lost_count = 0  # 标记丢失计数
-
-            print("先前进到目标位置，然后开始持续追踪", flush=True)
-
-            # ========== 前进到目标位置（只执行一次）==========
-            print(f"\n[前进] 前进{FORWARD_DURATION}秒到达目标位置...", flush=True)
-            if board is not None:
-                from control import step
-                forward_steps = int(FORWARD_DURATION / 0.2)
-                for i in range(forward_steps):
-                    step(board, (0, FORWARD_SPEED, 0), 200)
-                    sleep(0.2)
-
-                # 停车！确保底盘完全停止
-                board.exec("_basic_robot.stop()")
-                sleep(0.3)  # 等待停稳
-
-            print("[追踪] 开始持续追踪（和静态追踪一样）...", flush=True)
+            sleep(0.10)
+            print("激光已开启，进入静态追踪", flush=True)
+            yaw_state = {"direction": 0}
+            lost_count = 0
+            search_sweep = 0
+            last_report = monotonic()
 
             try:
                 while True:
-                    # ========== 持续追踪（原地，和静态追踪一样）==========
-                    # 捕获当前帧
                     frame = capture_frame(camera)
-
-                    # 检测标记和激光光点
-                    marker, spot = detector.positions(frame, reference=reference)
-
-                    # 执行追踪调整
-                    if marker is not None:
-                        pitch = aim_step(board, set_pitch, marker, spot, center, pitch, args.speed)
+                    marker = detector.marker_position(frame)
+                    if marker is None:
+                        yaw_state["direction"] = 0
+                        lost_count += 1
+                        if lost_count >= SEARCH_AFTER_LOST_FRAMES:
+                            from control import step
+                            search_yaw = 1 if (search_sweep // SEARCH_PULSES_PER_SWEEP) % 2 == 0 else -1
+                            step(board, (0, 0, search_yaw), SEARCH_PULSE_MS,
+                                 speed=speed, min_duty=min_duty)
+                            search_sweep += 1
+                            if search_sweep % (2 * SEARCH_PULSES_PER_SWEEP) == 0:
+                                old_pitch = pitch
+                                pitch = max(SEARCH_PITCH_MIN_US, pitch - SEARCH_PITCH_STEP)
+                                if pitch != old_pitch:
+                                    set_pitch(pitch)
+                                    print(f"[静态追踪] 左右搜索一来回未发现目标，抬头至 {pitch} µs", flush=True)
+                            print(f"[静态追踪] 目标丢失，快速扫描 yaw={search_yaw:+d}", flush=True)
+                        else:
+                            stop_motion(board)
+                            print("[静态追踪] 未检测到标记，保持停车", flush=True)
                     else:
-                        print("[追踪] 未检测到标记", flush=True)
+                        lost_count = 0
+                        search_sweep = 0
+                        pitch = static_aim_step(
+                            board, set_pitch, marker, None, center, pitch,
+                            speed, yaw_state)
+                        if PITCH_STOP_US is not None and pitch <= PITCH_STOP_US:
+                            stop_motion(board)
+                            print(f"[停车] 俯仰达到近距离阈值 {pitch} µs", flush=True)
+                            break
 
+                    if monotonic() - last_report >= 1.0:
+                        print(f"[静态追踪] 当前俯仰={pitch} µs", flush=True)
+                        last_report = monotonic()
                     sleep(FRAME_DELAY)
-
             except KeyboardInterrupt:
                 print("\n瞄准已停止", flush=True)
             finally:
-                # 激光会在 laser_switch 上下文退出时自动关闭
+                stop_motion(board)
                 print("激光已关闭", flush=True)
 
 
 def print_aiming_params():
-    """打印当前瞄准参数配置"""
-    print("=" * 50)
-    print("激光瞄准参数配置:")
-    print(f"  水平误差阈值: {YAW_THRESHOLD} 像素")
-    print(f"  垂直误差阈值: {PITCH_THRESHOLD} 像素")
-    print(f"  俯仰调整增益: {PITCH_GAIN}")
-    print(f"  最大俯仰步长: {MAX_PITCH_STEP} 微秒")
-    print(f"  底盘旋转时长: {YAW_DURATION_MS} 毫秒")
-    print(f"  帧处理延迟: {FRAME_DELAY} 秒")
-    print("=" * 50)
+    print("动态追踪：直行 2 秒后切换静态追踪")
+    print(f"直行速度: {FORWARD_SPEED}, 起转补偿: {FORWARD_MIN_DUTY}")
+    print(f"起始俯仰: {PITCH_CENTER_US} µs, 近距离停车阈值: {PITCH_STOP_US} µs")

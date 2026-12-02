@@ -15,6 +15,15 @@ class Detector:
         self.aruco = cv2.aruco.ArucoDetector(dictionary)
         self.marker_id = marker_id
 
+    def marker_position(self, yuv):
+        """Return the selected ArUco marker center without processing laser spots."""
+        corners, ids, _ = self.aruco.detectMarkers(yuv[:HEIGHT, :WIDTH])
+        if ids is not None:
+            for marker_id, points in zip(ids.ravel(), corners):
+                if marker_id == self.marker_id:
+                    return tuple(float(value) for value in points.reshape(4, 2).mean(axis=0))
+        return None
+
     def positions(self, yuv, reference=None):
         corners, ids, _ = self.aruco.detectMarkers(yuv[:HEIGHT, :WIDTH])
         marker = None
