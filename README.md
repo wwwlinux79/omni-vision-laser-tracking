@@ -1,4 +1,4 @@
-# 三轮全向底盘视觉激光追踪系统
+# 基于三轮全向底盘与单轴云台的移动视觉激光追踪系统
 
 <p align="center">
   <strong>基于 Raspberry Pi + RP2040 + CSI 摄像头 + ArUco 的视觉追踪小车</strong>
