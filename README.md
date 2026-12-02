@@ -24,6 +24,14 @@
 
 <p align="center"><em>Raspberry Pi、三轮全向底盘、CSI 摄像头与单轴俯仰云台组成的整车</em></p>
 
+## 追踪使用的 ArUco 标记
+
+<p align="center">
+  <img src="assets/marker.png" width="240" alt="视觉追踪使用的 ArUco 标记">
+</p>
+
+<p align="center"><em>将此标记打印或显示在目标上；启动时通过 <code>--marker-id</code> 指定对应编号（默认 ID：0，字典：DICT_4X4_50）。</em></p>
+
 ## 功能概览
 
 | 模式 | 工作方式 | 适用场景 |
