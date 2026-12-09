@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#131817">
+  <title>小车遥控</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <h1>小车遥控</h1>
+      </div>
+      <span class="connection" id="connection" data-online="false">连接中</span>
+    </header>
+
+    <main class="panels">
+      <section class="panel manual" aria-labelledby="manual-title">
+        <div class="section-heading">
+          <h2 id="manual-title">手动驾驶</h2>
+          <p>拖动圆心移动，松手停车</p>
+        </div>
+
+        <div class="joystick" id="joystick" tabindex="0" role="group"
+             aria-label="平移摇杆，可用方向键控制" aria-disabled="true">
+          <div class="guide guide-outer"></div>
+          <div class="guide guide-inner"></div>
+          <div class="cross cross-h"></div>
+          <div class="cross cross-v"></div>
+          <span class="direction north">前进</span>
+          <span class="direction west">左移</span>
+          <span class="direction east">右移</span>
+          <span class="direction south">后退</span>
+          <span class="stick" aria-hidden="true"><span></span></span>
+        </div>
+
+        <div class="rotation">
+          <button class="turn" type="button" data-yaw="-1" disabled>
+            <span class="turn-arrow" aria-hidden="true">↶</span>逆时针
+          </button>
+          <button class="turn" type="button" data-yaw="1" disabled>
+            <span class="turn-arrow" aria-hidden="true">↷</span>顺时针
+          </button>
+        </div>
+        <p class="turn-hint">长按原地旋转</p>
+      </section>
+
+      <section class="panel tracking" aria-labelledby="tracking-title">
+        <div class="section-heading">
+          <h2 id="tracking-title">视觉追踪</h2>
+          <p>选择路线后自动对准 ArUco 靶标</p>
+        </div>
+
+        <button class="route standalone" type="button" data-mode="static" disabled>
+          <span class="route-icon target" aria-hidden="true">◎</span>
+          <span class="route-text"><strong>静态追踪</strong><small>从当前位置原地对准</small></span>
+          <span class="route-start" aria-hidden="true">›</span>
+        </button>
+
+        <div class="route-group">
+          <h3 id="dynamic-title">动态追踪</h3>
+          <div class="route-options" role="group" aria-labelledby="dynamic-title">
+            <button class="route" type="button" data-mode="forward" disabled>
+              <span class="route-icon" aria-hidden="true">↑</span>
+              <span class="route-text"><strong>直行后追踪</strong><small data-duration="forward">直行 1.5 秒</small></span>
+              <span class="route-start" aria-hidden="true">›</span>
+            </button>
+            <button class="route" type="button" data-mode="left" disabled>
+              <span class="route-icon" aria-hidden="true">↰</span>
+              <span class="route-text"><strong>直行 + 左移后追踪</strong><small data-duration="left">直行 1.5 秒 · 左移 1 秒</small></span>
+              <span class="route-start" aria-hidden="true">›</span>
+            </button>
+            <button class="route" type="button" data-mode="right" disabled>
+              <span class="route-icon" aria-hidden="true">↱</span>
+              <span class="route-text"><strong>直行 + 右移后追踪</strong><small data-duration="right">直行 1.5 秒 · 右移 1 秒</small></span>
+              <span class="route-start" aria-hidden="true">›</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="control-bar">
+      <div class="activity" role="status">
+        <span id="activity-title">正在连接</span>
+        <span id="activity-detail"></span>
+      </div>
+      <button class="stop" id="stop" type="button" disabled><span aria-hidden="true"></span>停止</button>
+    </footer>
+  </div>
+</body>
+</html>
