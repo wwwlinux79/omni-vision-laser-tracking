@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from math import copysign, cos, pi, radians, sin
 from pathlib import Path
+from runpy import run_path
 from time import monotonic, sleep
 
 from mpremote.transport import TransportError, TransportExecError
@@ -14,7 +15,7 @@ from mpremote.transport_serial import SerialTransport
 from serial.tools.list_ports import comports
 
 from laser_control import MAX_LIGHT_SECONDS, PULSE_SECONDS, test_laser
-from pico_control import MAX_STEP_MS
+from pico_control import MAX_STEP_MS, MOTION_TIMEOUT_MS
 
 # Wheel position angles measured clockwise from the front of the chassis.
 # Use the physical locations of motor channels 1, 2, and 3 in that order.
@@ -57,7 +58,7 @@ FORWARD_LOCATE_SECONDS = 1.5
 
 
 def wheel_duties(right, forward, clockwise, speed=1, min_duty=0,
-                 wheel_scale=(1.0, 1.0, 1.0)):
+                 wheel_scale=(1.0, 1.0, 1.0), *, min_duty_ramp=0):
     """Mix body-relative axes and apply per-wheel calibration."""
     duties = []
     for angle, polarity in zip(WHEEL_ANGLES_DEG, MOTOR_POLARITY):
@@ -71,7 +72,11 @@ def wheel_duties(right, forward, clockwise, speed=1, min_duty=0,
         if round(65535 * fraction) == 0:
             pwm.append(0)
             continue
-        magnitude = min_duty + (speed - min_duty) * abs(fraction)
+        duty_floor = min_duty
+        if min_duty_ramp:
+            # Fade in the dead-zone compensation as the wheel crosses zero.
+            duty_floor *= min(1, abs(fraction) / min_duty_ramp)
+        magnitude = duty_floor + (speed - min_duty) * abs(fraction)
         pwm.append(round(copysign(65535 * magnitude * wheel_scale[len(pwm)], fraction)))
     return tuple(pwm)
 
@@ -166,14 +171,23 @@ def step(board, axes, milliseconds, speed=1, min_duty=0):
     board.exec(motor_command(axes, milliseconds, speed, min_duty))
 
 
-def set_motion(board, axes, speed=1, min_duty=0, wheel_scale=(1.0, 1.0, 1.0)):
+def set_motion(board, axes, speed=1, min_duty=0, wheel_scale=(1.0, 1.0, 1.0),
+               *, timeout_ms=MOTION_TIMEOUT_MS, min_duty_ramp=0):
     """Set continuous wheel PWM without a blocking timed step."""
-    wheels = wheel_duties(*axes, speed=speed, min_duty=min_duty, wheel_scale=wheel_scale)
-    board.exec(f"_basic_robot.set_motion({wheels!r})")
+    wheels = wheel_duties(*axes, speed=speed, min_duty=min_duty, wheel_scale=wheel_scale,
+                         min_duty_ramp=min_duty_ramp)
+    board.exec(f"_basic_robot.set_motion({wheels!r}, {timeout_ms!r})")
 
 
 def stop_motion(board):
     board.exec("_basic_robot.stop()")
+
+
+def calibrated_strafe_motion(options):
+    basic = run_path(str(Path(__file__).resolve().parents[1] / "基本功能" / "control.py"))
+    axes = basic["MOVES"][options.mode]
+    speed, min_duty = basic["motion_power"](axes, options)
+    return basic["calibrated_strafe_axes"](axes), speed, min_duty
 
 
 def sweep_pitch(set_pitch, start_us, target_us, seconds=PITCH_MOVE_SECONDS):
@@ -334,7 +348,8 @@ def main():
     parser = argparse.ArgumentParser(description="三轮全向底盘、俯仰舵机和 ArUco 视觉跟踪")
     parser.add_argument("mode", choices=(*DRIVE_MODES, "stop", "motion-test", "forward-locate", "tilt", "observe", "track",
                                          "tilt-track", "laser-test", "laser-aim"),
-                        help="forward-locate 连续前进 1.5 秒后停车定位，motion-test 点测底盘，"
+                        help="laser-aim 直行时记录标记，停车后原地搜索和追踪，"
+                             "forward-locate 连续前进 1.5 秒后停车定位，motion-test 点测底盘，"
                              "tilt 手动俯仰，observe 读画面，track 跟踪标记，"
                              "tilt-track 停车俯仰跟踪，laser-test 点测开关和光点")
     parser.add_argument("--port", help="Pico 串口，例如 /dev/ttyACM0")
@@ -347,17 +362,38 @@ def main():
     parser.add_argument("--min-duty", type=float,
                         help=f"手动动作的车轮起转补偿，平移默认为占空比上限的 {TRANSLATION_START_FRACTION * 100:g}%%")
     parser.add_argument("--seconds", type=float,
-                        help=f"底盘每个动作默认 {DEFAULT_MOTION_SECONDS:g} 秒，tilt 时为到位后保持时长（默认 1 秒）")
+                        help=f"底盘手动动作默认 {DEFAULT_MOTION_SECONDS:g} 秒，laser-aim 时为直行时长，"
+                             "tilt 时为到位后保持时长（默认 1 秒）")
+    strafe_options = parser.add_mutually_exclusive_group()
+    strafe_options.add_argument("--left-seconds", type=float,
+                                help="laser-aim 直行结束后单独左横移的时长，单位秒")
+    strafe_options.add_argument("--right-seconds", type=float,
+                                help="laser-aim 直行结束后单独右横移的时长，单位秒")
     parser.add_argument("--pitch-us", type=int,
                         help=f"舵机目标脉宽，tilt 和 demo 默认到 {MANUAL_PITCH_MIN_US} 微秒")
     parser.add_argument("--start-pitch-us", type=int,
                         help=f"tilt 的当前脉宽，默认 {MANUAL_PITCH_START_US} 微秒，只向脉宽较小的方向缓动")
     parser.add_argument("--marker-id", type=int, default=0, help="DICT_4X4_50 标记编号，默认 0")
+    parser.add_argument("--search-direction", choices=("left", "right"),
+                        help="laser-aim 丢标后持续搜索的方向，默认根据标记位置预测")
     parser.add_argument("--camera", action="store_true", help="手动动作时同步显示摄像头读数")
     parser.add_argument("--no-camera", action="store_true", help="laser-test 时仅测试 GPIO17 亮灯")
     parser.add_argument("--light-seconds", type=float,
                         help=f"laser-test 单次脉冲时长，默认 {PULSE_SECONDS:g} 秒，最多 {MAX_LIGHT_SECONDS:g} 秒")
     args = parser.parse_args()
+    if args.left_seconds is not None:
+        args.strafe_direction, args.strafe_seconds = "left", args.left_seconds
+    else:
+        args.strafe_direction, args.strafe_seconds = "right", args.right_seconds
+    if args.strafe_seconds is not None:
+        option = f"--{args.strafe_direction}-seconds"
+        if args.mode != "laser-aim":
+            parser.error(f"{option} 用于 laser-aim")
+        if not 0.001 <= args.strafe_seconds <= MAX_STEP_MS / 1000:
+            parser.error(f"{option} 必须在 0.001 到 {MAX_STEP_MS / 1000} 之间")
+        strafe_power_options = argparse.Namespace(mode=args.strafe_direction, speed=args.speed, min_duty=args.min_duty)
+    if args.search_direction is not None and args.mode != "laser-aim":
+        parser.error("--search-direction 用于 laser-aim")
     if args.no_camera and args.mode != "laser-test":
         parser.error("--no-camera 用于 laser-test")
     if args.light_seconds is not None:
@@ -367,7 +403,16 @@ def main():
             parser.error(f"--light-seconds 必须在 {PULSE_SECONDS:g} 到 {MAX_LIGHT_SECONDS:g} 之间")
     if args.mode == "forward-locate" and (args.seconds is not None or args.pitch_us is not None or args.camera):
         parser.error("forward-locate 固定前进 1.5 秒，停车后开启相机定位")
-    if args.seconds is None:
+    if args.mode == "laser-aim":
+        from laser_aiming import FORWARD_DURATION, FORWARD_MIN_DUTY, FORWARD_SPEED
+
+        if args.seconds is None:
+            args.seconds = FORWARD_DURATION
+        if args.speed is None:
+            args.speed = FORWARD_SPEED
+        if args.min_duty is None:
+            args.min_duty = min(FORWARD_MIN_DUTY, args.speed)
+    elif args.seconds is None:
         args.seconds = DEFAULT_MOTION_SECONDS if args.mode in (*DRIVE_MODES, "motion-test") else 1.0
     axes = (args.vx, args.vy, args.yaw)
     if any(axis is not None for axis in axes) and args.mode not in ("demo", "drive"):
@@ -376,18 +421,12 @@ def main():
         parser.error("--vx、--vy 和 --yaw 必须在 -1 到 1 之间")
     move = MOVES["forward"] if args.mode == "forward-locate" else drive_axes(args)
     speed_limit, min_duty = motion_power(move, args)
-    speed_limit, min_duty = motion_power(move, args)
-    if args.mode == "laser-aim":
-        # 动态追踪使用持续运动，起转补偿高于普通手动平移。
-        args.speed = 0.80
-        args.min_duty = 0.65
-    else:
-        if not 0 <= speed_limit <= 1:
-            parser.error("--speed 必须在 0 到 1 之间")
-        if args.min_duty is not None and not 0 <= args.min_duty <= speed_limit:
-            parser.error(f"--min-duty 必须在 0 和 {speed_limit:g} 之间")
-        if args.mode not in ("motion-test", "forward-locate"):
-            args.speed, args.min_duty = speed_limit, min_duty
+    if not 0 <= speed_limit <= 1:
+        parser.error("--speed 必须在 0 到 1 之间")
+    if args.min_duty is not None and not 0 <= args.min_duty <= speed_limit:
+        parser.error(f"--min-duty 必须在 0 和 {speed_limit:g} 之间")
+    if args.mode not in ("motion-test", "forward-locate"):
+        args.speed, args.min_duty = speed_limit, min_duty
     if not 0.001 <= args.seconds <= MAX_STEP_MS / 1000:
         parser.error(f"--seconds 必须在 0.001 到 {MAX_STEP_MS / 1000} 之间")
     if args.pitch_us is not None and args.mode == "motion-test":
@@ -408,6 +447,8 @@ def main():
         parser.error("--marker-id 必须在 0 到 49 之间")
 
     try:
+        if args.strafe_seconds is not None:
+            args.strafe_motion = calibrated_strafe_motion(strafe_power_options)
         if args.mode == "observe":
             run_camera(args)
         elif args.mode == "forward-locate":

@@ -32,6 +32,8 @@ DEFAULT_MOTION_SECONDS = 3.0
 DEFAULT_MOTOR_SPEED = 0.60
 TRANSLATION_SPEED = 0.95
 TRANSLATION_START_FRACTION = 0.55
+LEFT_STRAFE_YAW_TRIM = -0.29
+RIGHT_STRAFE_YAW_TRIM = 0.30
 PICO_SOURCE = Path(__file__).with_name("pico_control.py")
 MOVES = {
     "forward": (0, 1, 0),
@@ -127,8 +129,16 @@ def connect_gimbal():
         controller.stop()
 
 
+def calibrated_strafe_axes(axes):
+    right, forward, clockwise = axes
+    if right != 0 and forward == 0 and clockwise == 0:
+        trim = LEFT_STRAFE_YAW_TRIM if right < 0 else RIGHT_STRAFE_YAW_TRIM
+        clockwise = abs(right) * trim
+    return right, forward, clockwise
+
+
 def motor_command(axes, milliseconds, speed, min_duty=0):
-    wheels = wheel_duties(*axes, speed=speed, min_duty=min_duty)
+    wheels = wheel_duties(*calibrated_strafe_axes(axes), speed=speed, min_duty=min_duty)
     return f"_basic_robot.step({wheels!r}, {milliseconds!r})"
 
 
@@ -279,11 +289,14 @@ def run_camera(args, board=None, set_pitch=None):
 
 def main():
     parser = argparse.ArgumentParser(description="三轮全向底盘、俯仰舵机和 ArUco 视觉跟踪")
-    parser.add_argument("mode", choices=(*DRIVE_MODES, "stop", "motion-test", "tilt", "observe", "track",
+    parser.add_argument("mode", nargs="?",
+                        choices=(*DRIVE_MODES, "strafe", "stop", "motion-test", "tilt", "observe", "track",
                                          "tilt-track", "laser-test", "laser-aim"),
-                        help="motion-test 依次点测底盘，tilt 手动俯仰，observe 读画面，track 跟踪标记，"
+                        help="strafe 水平横移，motion-test 依次点测底盘，tilt 手动俯仰，observe 读画面，track 跟踪标记，"
                              "tilt-track 停车俯仰跟踪，laser-test 点测开关和光点")
     parser.add_argument("--port", help="Pico 串口，例如 /dev/ttyACM0")
+    parser.add_argument("--direction", choices=("left", "right"),
+                        help="横移方向。指定方向时可省略 strafe，strafe 默认向右")
     parser.add_argument("--vx", type=float, help="demo 或 drive 的横移分量，向右为正，范围 -1 到 1")
     parser.add_argument("--vy", type=float, help="demo 或 drive 的前进分量，向前为正，范围 -1 到 1")
     parser.add_argument("--yaw", type=float, help="demo 或 drive 的自转分量，顺时针为正，范围 -1 到 1")
@@ -304,6 +317,12 @@ def main():
     parser.add_argument("--light-seconds", type=float,
                         help=f"laser-test 单次脉冲时长，默认 {PULSE_SECONDS:g} 秒，最多 {MAX_LIGHT_SECONDS:g} 秒")
     args = parser.parse_args()
+    if args.mode is None and args.direction is None:
+        parser.error("请指定动作模式，或用 --direction left 或 --direction right 横移")
+    if args.mode in (None, "strafe"):
+        args.mode = args.direction or "right"
+    elif args.direction is not None:
+        parser.error("--direction 用于 strafe")
     if args.no_camera and args.mode != "laser-test":
         parser.error("--no-camera 用于 laser-test")
     if args.light_seconds is not None:

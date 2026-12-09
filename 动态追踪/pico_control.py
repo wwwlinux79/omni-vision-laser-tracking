@@ -3,6 +3,7 @@
 MOTOR_PINS = ((0, 1), (2, 3), (4, 5))
 MOTOR_HZ = 2000
 MAX_STEP_MS = 5000
+MOTION_TIMEOUT_MS = 700
 
 
 class Robot:
@@ -21,20 +22,21 @@ class Robot:
             self.close()
             raise
 
-    def set_motion(self, wheels):
+    def set_motion(self, wheels, timeout_ms=MOTION_TIMEOUT_MS):
         """Set continuous signed wheel PWM; a later command replaces it."""
         if len(wheels) != len(MOTOR_PINS) or any(abs(duty) > 65535 for duty in wheels):
             raise ValueError("Expected three signed PWM duties")
+        if not 0 < timeout_ms <= MOTION_TIMEOUT_MS:
+            raise ValueError("Motion timeout outside the configured range")
         from machine import Timer
         if self.motion_timer is None:
             self.motion_timer = Timer(-1)
-        self.motion_timer.init(period=700, mode=Timer.ONE_SHOT, callback=lambda timer: self.stop())
+        self.motion_timer.init(period=timeout_ms, mode=Timer.ONE_SHOT, callback=lambda timer: self.stop())
         for wheel, duty in enumerate(wheels):
             # Clear only the opposite channel; keep same-direction PWM continuous.
             self.motors[2 * wheel + (duty >= 0)].duty_u16(0)
-            if duty:
-                channel = 2 * wheel + (duty < 0)
-                self.motors[channel].duty_u16(abs(duty))
+            channel = 2 * wheel + (duty < 0)
+            self.motors[channel].duty_u16(abs(duty))
 
     def stop(self):
         if self.motion_timer is not None:

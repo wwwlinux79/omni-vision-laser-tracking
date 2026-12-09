@@ -14,15 +14,55 @@ class Detector:
         dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         self.aruco = cv2.aruco.ArucoDetector(dictionary)
         self.marker_id = marker_id
+        self.contrast_retries = tuple(cv2.createCLAHE(clipLimit=limit, tileGridSize=(8, 8)) for limit in (2.0, 4.0))
 
-    def marker_position(self, yuv):
+    def marker_position(self, yuv, *, contrast_retry=False):
         """Return the selected ArUco marker center, matching static tracking."""
-        corners, ids, _ = self.aruco.detectMarkers(yuv[:HEIGHT, :WIDTH])
+        frame = yuv[:HEIGHT, :WIDTH]
+        position = self._detect_position(frame)
+        if position is not None or not contrast_retry:
+            return position
+        for contrast in self.contrast_retries:
+            position = self._detect_position(contrast.apply(frame))
+            if position is not None:
+                return position
+        return None
+
+    def _detect_position(self, frame):
+        corners, ids, _ = self.aruco.detectMarkers(frame)
         if ids is not None:
             for marker_id, points in zip(ids.ravel(), corners):
                 if marker_id == self.marker_id:
                     return tuple(float(value) for value in points.reshape(4, 2).mean(axis=0))
         return None
+
+    def clipped_edge(self, yuv):
+        """Return a likely clipping edge for an undecoded, square-like marker."""
+        frame = yuv[:HEIGHT, :WIDTH]
+        _, dark = cv2.threshold(frame, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        candidates = []
+        for contour in contours:
+            x, y, width, height = cv2.boundingRect(contour)
+            if not (24 <= width <= WIDTH / 2 and 24 <= height <= HEIGHT / 2):
+                continue
+            if min(width, height) < 0.22 * max(width, height):
+                continue
+            edges = [name for name, touches in (("left", x <= 2), ("right", x + width >= WIDTH - 2),
+                                                 ("top", y <= 2), ("bottom", y + height >= HEIGHT - 2)) if touches]
+            if len(edges) != 1:
+                continue
+            area = width * height
+            fill = cv2.countNonZero(dark[y:y + height, x:x + width]) / area
+            contour_area = cv2.contourArea(contour)
+            if 0.3 <= fill <= 0.92 and contour_area >= 0.35 * area:
+                candidates.append((contour_area, edges[0]))
+        if not candidates:
+            return None
+        area, edge = max(candidates)
+        if any(other_edge != edge and other_area >= 0.6 * area for other_area, other_edge in candidates):
+            return None
+        return edge
 
 
 
