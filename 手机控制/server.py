@@ -19,12 +19,21 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "动态追踪"))
 
 import control as chassis
-from laser_aiming import FORWARD_DURATION, FORWARD_WHEEL_SCALE
+from laser_aiming import FORWARD_DURATION
 
 MANUAL_LEASE = 0.40
 TRACKING_LEASE = 2.0
 MOTOR_WATCHDOG_MS = 220
 TICK = 0.05
+LEFT_STRAFE_TRIM = 0.045
+BACKWARD_WHEEL_SCALE = (1.0, 0.83, 1.0)
+# (Clockwise correction, lateral scale, wheel 3 gain) at 45°, by (right, forward).
+DIAGONAL_CALIBRATION = {
+    (False, True): (-0.043, 0.945, 1.0),
+    (True, True): (0.072, 0.94, 1.22),
+    (False, False): (-0.063, 1.0, 1.0),
+    (True, False): (0.066, 0.955, 1.0),
+}
 TRACKING_MODES = ("static", "forward", "left", "right")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -56,6 +65,11 @@ class RobotController:
         self.options = options
         basic = run_path(str(ROOT / "基本功能" / "control.py"))
         self.calibrated_strafe = basic["calibrated_strafe_axes"]
+        self.strafe_trims = (LEFT_STRAFE_TRIM, basic["MANUAL_STRAFE_YAW_TRIMS"][1])
+        self.strafe_ramp = basic["STRAFE_MIN_DUTY_RAMP"]
+        self.forward_scale = basic["FORWARD_WHEEL_SCALE"]
+        self.translation_speed = basic["TRANSLATION_SPEED"]
+        self.translation_min_duty = self.translation_speed * basic["TRANSLATION_START_FRACTION"]
         self.lock = Lock()
         self.closed = Event()
         self.instance = token_hex(8)
@@ -141,14 +155,26 @@ class RobotController:
             chassis.set_motion(board, axes, speed=0.60, min_duty=0.40,
                                timeout_ms=MOTOR_WATCHDOG_MS, min_duty_ramp=0.25)
             return
-        # Blend the pure strafe trim into diagonal movement.
+        # Blend the cardinal calibrations by direction, independently of stick travel.
         lateral = abs(right) / (abs(right) + abs(forward))
-        trim = self.calibrated_strafe((right, 0, 0))[2] * lateral
-        wheel_scale = tuple(1 + (scale - 1) * max(0, forward)
-                            for scale in FORWARD_WHEEL_SCALE)
-        chassis.set_motion(board, (right, forward, trim), speed=0.80, min_duty=0.44,
+        diagonal_weight = (4 * lateral * (1 - lateral)) ** 2
+        yaw_trim, lateral_scale, third_wheel_gain = DIAGONAL_CALIBRATION[(right > 0, forward > 0)]
+        strength = hypot(right, forward)
+        if lateral_scale != 1.0 and diagonal_weight:
+            right *= 1 + (lateral_scale - 1) * diagonal_weight
+            scale = strength / hypot(right, forward)
+            right, forward = right * scale, forward * scale
+            lateral = abs(right) / (abs(right) + abs(forward))
+        trim = self.calibrated_strafe((right, 0, 0), trims=self.strafe_trims)[2] * lateral
+        trim += yaw_trim * diagonal_weight * strength
+        longitudinal_scale = self.forward_scale if forward >= 0 else BACKWARD_WHEEL_SCALE
+        first, second, third = (1 + (scale - 1) * (1 - lateral) for scale in longitudinal_scale)
+        wheel_scale = (first, second, third * (1 + (third_wheel_gain - 1) * diagonal_weight))
+        min_duty_ramp = 0.30 + (self.strafe_ramp - 0.30) * lateral
+        chassis.set_motion(board, (right, forward, trim),
+                           speed=self.translation_speed, min_duty=self.translation_min_duty,
                            wheel_scale=wheel_scale, timeout_ms=MOTOR_WATCHDOG_MS,
-                           min_duty_ramp=0.30)
+                           min_duty_ramp=min_duty_ramp)
 
     def tracking_command(self, mode):
         directory = "静态追踪" if mode == "static" else "动态追踪"

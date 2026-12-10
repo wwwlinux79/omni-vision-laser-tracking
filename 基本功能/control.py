@@ -34,6 +34,10 @@ TRANSLATION_SPEED = 0.95
 TRANSLATION_START_FRACTION = 0.55
 LEFT_STRAFE_YAW_TRIM = -0.29
 RIGHT_STRAFE_YAW_TRIM = 0.30
+MANUAL_STRAFE_YAW_TRIMS = (0.059, -0.060)  # Left and right, measured on the chassis.
+STRAFE_MIN_DUTY_RAMP = 0.90
+FORWARD_WHEEL_SCALE = (1.0, 0.80, 1.0)
+BACKWARD_WHEEL_SCALE = (1.0, 0.81, 1.0)
 PICO_SOURCE = Path(__file__).with_name("pico_control.py")
 MOVES = {
     "forward": (0, 1, 0),
@@ -55,7 +59,8 @@ MOTION_TEST_STEPS = (
 MOTION_TEST_PAUSE_SECONDS = 0.5
 
 
-def wheel_duties(right, forward, clockwise, speed=1, min_duty=0):
+def wheel_duties(right, forward, clockwise, speed=1, min_duty=0, *,
+                 wheel_scale=(1.0, 1.0, 1.0), min_duty_ramp=0):
     """Mix body-relative axes for tangential omni wheels spaced 120 degrees apart."""
     duties = []
     for angle, polarity in zip(WHEEL_ANGLES_DEG, MOTOR_POLARITY):
@@ -64,13 +69,16 @@ def wheel_duties(right, forward, clockwise, speed=1, min_duty=0):
         duties.append(polarity * (tangential + clockwise))
     scale = max(1, *(abs(duty) for duty in duties))
     pwm = []
-    for duty in duties:
+    for duty, wheel_gain in zip(duties, wheel_scale):
         fraction = duty / scale
         if round(65535 * fraction) == 0:
             pwm.append(0)
             continue
-        magnitude = min_duty + (speed - min_duty) * abs(fraction)
-        pwm.append(round(copysign(65535 * magnitude, fraction)))
+        duty_floor = min_duty
+        if min_duty_ramp:
+            duty_floor *= min(1, abs(fraction) / min_duty_ramp)
+        magnitude = duty_floor + (speed - min_duty) * abs(fraction)
+        pwm.append(round(copysign(65535 * magnitude * wheel_gain, fraction)))
     return tuple(pwm)
 
 
@@ -129,16 +137,26 @@ def connect_gimbal():
         controller.stop()
 
 
-def calibrated_strafe_axes(axes):
+def calibrated_strafe_axes(axes, *, trims=(LEFT_STRAFE_YAW_TRIM, RIGHT_STRAFE_YAW_TRIM)):
     right, forward, clockwise = axes
     if right != 0 and forward == 0 and clockwise == 0:
-        trim = LEFT_STRAFE_YAW_TRIM if right < 0 else RIGHT_STRAFE_YAW_TRIM
-        clockwise = abs(right) * trim
+        left_trim, right_trim = trims
+        clockwise = abs(right) * (left_trim if right < 0 else right_trim)
     return right, forward, clockwise
 
 
 def motor_command(axes, milliseconds, speed, min_duty=0):
-    wheels = wheel_duties(*calibrated_strafe_axes(axes), speed=speed, min_duty=min_duty)
+    right, forward, clockwise = axes
+    pure_strafe = right != 0 and forward == 0 and clockwise == 0
+    wheel_scale = (1.0, 1.0, 1.0)
+    if forward != 0 and right == 0 and clockwise == 0:
+        wheel_scale = FORWARD_WHEEL_SCALE if forward > 0 else BACKWARD_WHEEL_SCALE
+    wheels = wheel_duties(
+        *calibrated_strafe_axes(axes, trims=MANUAL_STRAFE_YAW_TRIMS),
+        speed=speed, min_duty=min_duty,
+        wheel_scale=wheel_scale,
+        min_duty_ramp=STRAFE_MIN_DUTY_RAMP if pure_strafe else 0,
+    )
     return f"_basic_robot.step({wheels!r}, {milliseconds!r})"
 
 

@@ -18,6 +18,8 @@ const routeNames = {
 };
 const arrowAxes = {ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]};
 const motion = {x: 0, y: 0, yaw: 0};
+const AXIS_SNAP = 0.14;
+const AXIS_BLEND = 0.20;
 
 let state = {mode: "idle", revision: -1, owned: false, notice: ""};
 let online = false;
@@ -155,8 +157,14 @@ function steer(event) {
   const y = (box.top + box.height / 2 - event.clientY) / travel;
   const length = Math.hypot(x, y);
   const throttle = Math.max(0, (Math.min(length, 1) - 0.12) / 0.88);
-  motion.x = length ? x / length * throttle : 0;
-  motion.y = length ? y / length * throttle : 0;
+  const dominant = Math.max(Math.abs(x), Math.abs(y));
+  const mix = dominant ? Math.min(Math.abs(x), Math.abs(y)) / dominant : 0;
+  const diagonal = Math.max(0, Math.min(1, (mix - AXIS_SNAP) / AXIS_BLEND));
+  const steerX = Math.abs(x) < Math.abs(y) ? x * diagonal : x;
+  const steerY = Math.abs(y) < Math.abs(x) ? y * diagonal : y;
+  const steerLength = Math.hypot(steerX, steerY);
+  motion.x = steerLength ? steerX / steerLength * throttle : 0;
+  motion.y = steerLength ? steerY / steerLength * throttle : 0;
   setStick(x / Math.max(1, length), y / Math.max(1, length));
   render();
 }
