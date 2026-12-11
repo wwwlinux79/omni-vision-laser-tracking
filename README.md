@@ -234,7 +234,7 @@ python 手机控制/server.py --port /dev/ttyACM0
 | 左 | 3/3 | 5.04 ± 0.08 s | 4.00 / 4.42 px |
 | 右 | 3/3 | 4.96 ± 0.06 s | 2.17 / 4.50 px |
 
-六轮共识别 217/217 帧。按水平 ±4 px、垂直 ±8 px 的更严格条件，持续至少 1 秒的有 5/6 轮。时间从首次追踪采样起算。[六轮逐帧 CSV](assets/calibration/static-repeatability.csv)
+六轮共识别 217/217 帧。按水平 ±4 px、垂直 ±8 px 的更严格条件，持续至少 1 秒的有 5/6 轮。时间从首次追踪采样起算，图中的灰色水平虚线标出 ±8 px。[六轮逐帧 CSV](assets/calibration/static-repeatability.csv)
 
 ![静态追踪六轮的水平与垂直像素误差收敛曲线](assets/calibration/static-repeatability.png)
 
@@ -242,7 +242,12 @@ python 手机控制/server.py --port /dev/ttyACM0
 
 代表轮次 R01 设定直行 1.0 s，停车后再原地追踪。停车后首个采样的误差为 `(+159.25, +8.25) px`，**6.52 s** 时两轴首次同时进入 ±8 px，约 **7.12 s** 时程序结束，末帧为 `(+6.00, +4.50) px`。本轮停车后识别 85/85 帧。
 
-![小车停车后的首个相机画面和对准结束前的画面对比](assets/calibration/drive-stop-camera-frames.jpg)
+<p align="center">
+  <a href="assets/calibration/drive-stop-first-frame.jpg"><img src="assets/calibration/drive-stop-first-frame.jpg" width="320" alt="停车后 0.03 秒的相机原帧，靶标在画面右侧"></a>
+  <a href="assets/calibration/drive-stop-final-frame.jpg"><img src="assets/calibration/drive-stop-final-frame.jpg" width="320" alt="停车后 7.12 秒的相机原帧，靶标已接近参考点"></a>
+</p>
+
+左图为停车后 0.03 s，右图为程序结束前的 7.12 s。点击照片可查看 640×480 相机原帧。
 
 [停车前后的误差收敛曲线](assets/calibration/drive-stop-convergence.png) · [R01 逐帧 CSV](assets/calibration/drive-stop-convergence.csv)
 
@@ -256,5 +261,7 @@ python 手机控制/server.py --port /dev/ttyACM0
 | 向下回位 | 0.25 s | 5.00 s |
 
 该轮 20 秒内均识别到靶标（199/199 帧），垂直误差在 ±8 px 内累计 **10.41 s（52.1%）**。两次移靶均迅速触发俯仰指令，随后用了数秒完成纠偏。这些时间对应这一轮人工移靶和初始条件。[响应汇总 CSV](assets/calibration/pitch-step-response.csv) · [逐帧误差与俯仰指令](assets/calibration/pitch-step-frames.csv)
+
+图中的竖向点线表示靶纸到位，竖向虚线表示持续达标区间的起点。
 
 ![移靶位移、像素误差和俯仰指令的时间曲线](assets/calibration/pitch-step-response.png)
