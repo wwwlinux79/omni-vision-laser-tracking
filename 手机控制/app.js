@@ -12,6 +12,7 @@ const activityDetail = document.querySelector("#activity-detail");
 const client = Array.from(crypto.getRandomValues(new Uint32Array(3)), word => word.toString(16)).join("-");
 const routeNames = {
   static: "静态追踪",
+  moving: "移动追踪",
   forward: "直行后追踪",
   left: "直行 + 左移后追踪",
   right: "直行 + 右移后追踪",
