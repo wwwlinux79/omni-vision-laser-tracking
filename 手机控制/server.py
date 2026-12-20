@@ -34,7 +34,7 @@ DIAGONAL_CALIBRATION = {
     (False, False): (-0.063, 1.0, 1.0),
     (True, False): (0.066, 0.955, 1.0),
 }
-TRACKING_MODES = ("static", "forward", "left", "right")
+TRACKING_MODES = ("static", "forward", "left", "right", "moving")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -177,6 +177,9 @@ class RobotController:
                            min_duty_ramp=min_duty_ramp)
 
     def tracking_command(self, mode):
+        if mode == "moving":
+            return [sys.executable, "-u", str(ROOT / "移动追踪" / "demo.py"),
+                    "--port", self.options.port, "--marker-id", str(self.options.marker_id)]
         directory = "静态追踪" if mode == "static" else "动态追踪"
         args = [sys.executable, "-u", str(ROOT / directory / "control.py"), "laser-aim",
                 "--port", self.options.port, "--marker-id", str(self.options.marker_id),

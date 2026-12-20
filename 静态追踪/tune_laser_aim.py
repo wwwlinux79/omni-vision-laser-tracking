@@ -11,21 +11,8 @@ sys.path.insert(0, str(Path(__file__).parent / "基本功能"))
 
 def show_current_params():
     """显示当前参数配置"""
-    from laser_aiming import (
-        YAW_THRESHOLD, PITCH_THRESHOLD, YAW_DURATION_MS,
-        PITCH_GAIN, MAX_PITCH_STEP, FRAME_DELAY
-    )
-
-    print("\n" + "=" * 60)
-    print("当前激光瞄准参数配置")
-    print("=" * 60)
-    print(f"YAW_THRESHOLD      = {YAW_THRESHOLD:6}  # 水平误差阈值（像素）")
-    print(f"PITCH_THRESHOLD    = {PITCH_THRESHOLD:6}  # 垂直误差阈值（像素）")
-    print(f"YAW_DURATION_MS    = {YAW_DURATION_MS:6}  # 底盘旋转持续时间（毫秒）")
-    print(f"PITCH_GAIN         = {PITCH_GAIN:6.2f}  # 俯仰调整增益")
-    print(f"MAX_PITCH_STEP     = {MAX_PITCH_STEP:6}  # 单次俯仰最大调整量（微秒）")
-    print(f"FRAME_DELAY        = {FRAME_DELAY:6.2f}  # 帧间延迟（秒）")
-    print("=" * 60 + "\n")
+    from laser_aiming import print_aiming_params
+    print_aiming_params()
 
 
 def update_params(args):
